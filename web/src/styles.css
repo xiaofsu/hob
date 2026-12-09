@@ -11246,3 +11246,21 @@ main.home { align-items: flex-start; }
   flex-wrap: wrap;
   row-gap: var(--sp-4);
 }
+
+/* 设置 → Webhook 的表单：字段外壳统一用 .field（灰底圆角），下拉去掉原生外观才不会把外壳的底色和圆角切掉。
+   这一条只作用在 .field 里，别处 qfill-select、Select 组件不受影响。 */
+.field select {
+  display: block;
+  width: 100%;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.6;
+  padding: 0;
+  outline: none;
+  cursor: pointer;
+}
+/* 一块一个字段时，标签和它下面的控件之间留同样的距离（.lbl 自己的下边距在这里偏大） */
+.group > div > .lbl.sub + .ctl { margin-top: var(--sp-2); }

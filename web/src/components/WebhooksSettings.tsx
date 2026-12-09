@@ -164,12 +164,12 @@ function TriggerForm({
       <div className="lbl">{editing ? t("改这条 Webhook") : t("新建一条 Webhook")}</div>
       <div>
         <div className="lbl sub">{t("名字")}</div>
-        <div className="ctl"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("如「手机脚本结束」")} /></div>
+        <div className="ctl"><div className="field"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("如「手机脚本结束」")} /></div></div>
       </div>
       <div>
         <div className="lbl sub">{t("交给哪个助手")}</div>
         <div className="ctl">
-          <select value={assistantId} onChange={(e) => setAssistantId(e.target.value)}>
+          <select className="field" value={assistantId} onChange={(e) => setAssistantId(e.target.value)}>
             {assistants.map((assistant) => (
               <option key={assistant.id} value={assistant.id}>{assistant.name}</option>
             ))}
@@ -179,7 +179,7 @@ function TriggerForm({
       <div>
         <div className="lbl sub">{t("收到以后做什么")}</div>
         <div className="ctl">
-          <select value={delivery} onChange={(e) => setDelivery(e.target.value as "job" | "message")}>
+          <select className="field" value={delivery} onChange={(e) => setDelivery(e.target.value as "job" | "message")}>
             <option value="job">{t("起一个后台任务")}</option>
             <option value="message">{t("往助手的对话里投一条")}</option>
           </select>
@@ -189,7 +189,7 @@ function TriggerForm({
         <div>
           <div className="lbl sub">{t("投到哪儿")}</div>
           <div className="ctl">
-            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <select className="field" value={target} onChange={(e) => setTarget(e.target.value)}>
               <option value="">{t("助手的单聊")}</option>
               {groups.filter((group) => group.members.includes(assistantId)).map((group) => (
                 <option key={group.id} value={`group:${group.id}`}>{t("群：{name}", { name: group.name })}</option>
@@ -204,18 +204,20 @@ function TriggerForm({
       <div>
         <div className="lbl sub">{t("说明（给助手看的要做的事）")}</div>
         <div className="ctl">
-          <textarea
-            rows={4}
-            value={instruction}
-            onChange={(e) => setInstruction(e.target.value)}
-            placeholder={t("留空就让助手自己看内容判断；写清要做什么，比如「读日志判结果，然后推 Bark」")}
-          />
+          <div className="field">
+            <textarea
+              rows={4}
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              placeholder={t("留空就让助手自己看内容判断；写清要做什么，比如「读日志判结果，然后推 Bark」")}
+            />
+          </div>
         </div>
       </div>
       <div>
         <div className="lbl sub">{t("发送方怎么证明身份")}</div>
         <div className="ctl">
-          <select value={auth} onChange={(e) => setAuth(e.target.value as "bearer" | "hmac")}>
+          <select className="field" value={auth} onChange={(e) => setAuth(e.target.value as "bearer" | "hmac")}>
             <option value="bearer">{t("密钥放 Authorization: Bearer")}</option>
             <option value="hmac">{t("对正文签名（HMAC-SHA256）")}</option>
           </select>
@@ -223,17 +225,19 @@ function TriggerForm({
       </div>
       <div>
         <div className="lbl sub">{t("只收这些事件类型（逗号分隔，留空全收）")}</div>
-        <div className="ctl"><input value={eventTypes} onChange={(e) => setEventTypes(e.target.value)} placeholder="script.done, script.failed" /></div>
+        <div className="ctl"><div className="field"><input value={eventTypes} onChange={(e) => setEventTypes(e.target.value)} placeholder="script.done, script.failed" /></div></div>
       </div>
       <div>
         <div className="lbl sub">{t("正文过滤（每行 字段=值，点号写路径，留空不过滤）")}</div>
         <div className="ctl">
-          <textarea rows={3} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder={"status=done\nmeta.script=phone"} />
+          <div className="field">
+            <textarea rows={3} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder={"status=done\nmeta.script=phone"} />
+          </div>
         </div>
       </div>
       <div>
         <div className="lbl sub">{t("同时没做完的任务最多几个")}</div>
-        <div className="ctl"><input type="number" min={1} max={MAX_PENDING_RUNS_LIMIT} value={maxPending} onChange={(e) => setMaxPending(e.target.value)} /></div>
+        <div className="ctl"><div className="field"><input type="number" min={1} max={MAX_PENDING_RUNS_LIMIT} value={maxPending} onChange={(e) => setMaxPending(e.target.value)} /></div></div>
       </div>
       {error ? <div className="note" role="alert">{error}</div> : null}
       <div className="ctl">
