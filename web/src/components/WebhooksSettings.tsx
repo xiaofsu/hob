@@ -59,7 +59,7 @@ function CredentialPanel({ credential, onClose }: { credential: Credential; onCl
     <Group>
       <div className="lbl">{t("把下面这些填进发送方（手机脚本、GitHub、路由器……），右侧的复制点一下就到手")}</div>
       {rows.map((row) => (
-        <div className="row" key={row.label}>
+        <div key={row.label}>
           <div className="lbl sub">{row.label}</div>
           <div className="ctl">
             <code className="mono" style={{ wordBreak: "break-all" }}>{row.value}</code>
@@ -78,11 +78,16 @@ function CredentialPanel({ credential, onClose }: { credential: Credential; onCl
 /** 新建 / 编辑的表单。两件事共用一套字段，提交时按调用的接口走。 */
 function TriggerForm({
   assistants,
+  groups,
+  topics,
   editing,
   onDone,
   onCancel,
 }: {
   assistants: AssistantSummary[];
+  /** 投消息时能选的地方：这个助手在的群，和它自己的话题。 */
+  groups: { id: string; name: string; members: string[] }[];
+  topics: { id: string; name: string; assistantId: string }[];
   editing?: WebhookView;
   onDone: (credential?: WebhookCredential) => void;
   onCancel: () => void;
@@ -91,6 +96,10 @@ function TriggerForm({
   const [assistantId, setAssistantId] = useState(editing?.assistantId ?? assistants[0]?.id ?? "");
   const [instruction, setInstruction] = useState(editing?.instruction ?? "");
   const [delivery, setDelivery] = useState<"job" | "message">(editing?.delivery ?? "job");
+  // 投消息时投到哪儿："" 是助手单聊，"group:<id>" 是群，"topic:<id>" 是它的话题
+  const [target, setTarget] = useState(
+    editing?.groupId ? `group:${editing.groupId}` : editing?.topicId ? `topic:${editing.topicId}` : "",
+  );
   const [auth, setAuth] = useState<"bearer" | "hmac">(editing?.auth ?? "bearer");
   const [eventTypes, setEventTypes] = useState((editing?.eventTypes ?? []).join(", "));
   const [filterText, setFilterText] = useState(
@@ -127,6 +136,14 @@ function TriggerForm({
         payloadFilter: parseFilter(),
         maxPendingRuns: Number(maxPending) || DEFAULT_MAX_PENDING_RUNS,
       };
+      if (delivery === "message") {
+        // 换了投递对象要显式写 null，否则后端会保留上一次的群/话题
+        body.groupId = target.startsWith("group:") ? target.slice("group:".length) : null;
+        body.topicId = target.startsWith("topic:") ? target.slice("topic:".length) : null;
+      } else {
+        body.groupId = null;
+        body.topicId = null;
+      }
       if (!body.name) throw new Error(t("给这条 Webhook 起个名字"));
       if (!body.assistantId) throw new Error(t("选一个助手"));
       if (editing) {
@@ -145,11 +162,11 @@ function TriggerForm({
   return (
     <Group>
       <div className="lbl">{editing ? t("改这条 Webhook") : t("新建一条 Webhook")}</div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("名字")}</div>
         <div className="ctl"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("如「手机脚本结束」")} /></div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("交给哪个助手")}</div>
         <div className="ctl">
           <select value={assistantId} onChange={(e) => setAssistantId(e.target.value)}>
@@ -159,7 +176,7 @@ function TriggerForm({
           </select>
         </div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("收到以后做什么")}</div>
         <div className="ctl">
           <select value={delivery} onChange={(e) => setDelivery(e.target.value as "job" | "message")}>
@@ -168,7 +185,23 @@ function TriggerForm({
           </select>
         </div>
       </div>
-      <div className="row">
+      {delivery === "message" ? (
+        <div>
+          <div className="lbl sub">{t("投到哪儿")}</div>
+          <div className="ctl">
+            <select value={target} onChange={(e) => setTarget(e.target.value)}>
+              <option value="">{t("助手的单聊")}</option>
+              {groups.filter((group) => group.members.includes(assistantId)).map((group) => (
+                <option key={group.id} value={`group:${group.id}`}>{t("群：{name}", { name: group.name })}</option>
+              ))}
+              {topics.filter((topic) => topic.assistantId === assistantId).map((topic) => (
+                <option key={topic.id} value={`topic:${topic.id}`}>{t("话题：{name}", { name: topic.name })}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      ) : null}
+      <div>
         <div className="lbl sub">{t("说明（给助手看的要做的事）")}</div>
         <div className="ctl">
           <textarea
@@ -179,7 +212,7 @@ function TriggerForm({
           />
         </div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("发送方怎么证明身份")}</div>
         <div className="ctl">
           <select value={auth} onChange={(e) => setAuth(e.target.value as "bearer" | "hmac")}>
@@ -188,17 +221,17 @@ function TriggerForm({
           </select>
         </div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("只收这些事件类型（逗号分隔，留空全收）")}</div>
         <div className="ctl"><input value={eventTypes} onChange={(e) => setEventTypes(e.target.value)} placeholder="script.done, script.failed" /></div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("正文过滤（每行 字段=值，点号写路径，留空不过滤）")}</div>
         <div className="ctl">
           <textarea rows={3} value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder={"status=done\nmeta.script=phone"} />
         </div>
       </div>
-      <div className="row">
+      <div>
         <div className="lbl sub">{t("同时没做完的任务最多几个")}</div>
         <div className="ctl"><input type="number" min={1} max={MAX_PENDING_RUNS_LIMIT} value={maxPending} onChange={(e) => setMaxPending(e.target.value)} /></div>
       </div>
@@ -211,7 +244,21 @@ function TriggerForm({
   );
 }
 
-function TriggerRow({ webhook, baseUrl, onChange }: { webhook: WebhookView; baseUrl: string; onChange: () => void }) {
+function TriggerRow({
+  webhook,
+  baseUrl,
+  groups,
+  topics,
+  assistantList,
+  onChange,
+}: {
+  webhook: WebhookView;
+  baseUrl: string;
+  groups: { id: string; name: string; members: string[] }[];
+  topics: { id: string; name: string; assistantId: string }[];
+  assistantList: AssistantSummary[];
+  onChange: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [credential, setCredential] = useState<Credential | null>(null);
   const [busy, setBusy] = useState(false);
@@ -226,13 +273,22 @@ function TriggerRow({ webhook, baseUrl, onChange }: { webhook: WebhookView; base
   };
 
   if (editing) {
-    return <TriggerForm assistants={[]} editing={webhook} onDone={() => { setEditing(false); onChange(); }} onCancel={() => setEditing(false)} />;
+    return (
+      <TriggerForm
+        assistants={assistantList}
+        groups={groups}
+        topics={topics}
+        editing={webhook}
+        onDone={() => { setEditing(false); onChange(); }}
+        onCancel={() => setEditing(false)}
+      />
+    );
   }
 
   return (
     <>
       <Group>
-        <div className="row">
+        <div>
           <div className="lbl">
             {webhook.name}
             <span className="note">
@@ -244,7 +300,7 @@ function TriggerRow({ webhook, baseUrl, onChange }: { webhook: WebhookView; base
               {webhook.pendingRuns ? ` · ${t("{n} 个任务没做完", { n: webhook.pendingRuns })}` : ""}
             </span>
           </div>
-          <div className="ctl">
+          <div className="ctl webhook-actions">
             <button className="hob-btn" disabled={busy} onClick={() => void act(async () => { await testWebhook(webhook.id); setNotice(t("试跑了一次，看任务列表")); })}>{t("试跑")}</button>
             <button className="hob-btn" disabled={busy} onClick={() => void act(() => patchWebhook(webhook.id, { enabled: !webhook.enabled }))}>
               {webhook.enabled ? t("停用") : t("启用")}
@@ -265,19 +321,24 @@ function TriggerRow({ webhook, baseUrl, onChange }: { webhook: WebhookView; base
             </button>
           </div>
         </div>
-        <div className="row">
+        <div>
           <div className="lbl sub">{t("入站地址")}</div>
           <div className="ctl">
             <code className="mono" style={{ wordBreak: "break-all" }}>{url}</code>
             <button className="hob-btn" onClick={() => void copyText(url)}>{t("复制")}</button>
           </div>
         </div>
-        <div className="row">
+        {/^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(baseUrl) ? (
+          <div className="note" role="alert">
+            {t("这个地址只在本机能打开：手机或别的机器发不过来这里。要让外面发进来，用 HOB_WEBHOOK_BASE_URL 设成它访问得到的地址，或者让 Hob 监听局域网地址。")}
+          </div>
+        ) : null}
+        <div>
           <div className="lbl sub">{t("密钥")}</div>
           <div className="ctl"><code className="mono">{webhook.secretMasked}</code><span className="note">{t("只存哈希，换密钥才能拿到新的")}</span></div>
         </div>
         {webhook.eventTypes?.length ? (
-          <div className="row">
+          <div>
             <div className="lbl sub">{t("只收这些事件")}</div>
             <div className="ctl"><span className="note">{webhook.eventTypes.join(", ")}</span></div>
           </div>
@@ -292,6 +353,9 @@ function TriggerRow({ webhook, baseUrl, onChange }: { webhook: WebhookView; base
 export function WebhooksSection() {
   const s = useApp();
   const assistants = s.assistants;
+  // 投消息能投到哪儿：这个助手在的群、它自己的话题（后端保存时也会校验一遍）
+  const groups = s.groups.map((group) => ({ id: group.id, name: group.name, members: group.members }));
+  const topics = s.assistantTopics.map((topic) => ({ id: topic.id, name: topic.name, assistantId: topic.assistantId }));
   const [view, setView] = useState<WebhooksView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -328,6 +392,8 @@ export function WebhooksSection() {
       {creating ? (
         <TriggerForm
           assistants={assistants}
+          groups={groups}
+          topics={topics}
           onDone={(created) => {
             setCreating(false);
             if (created) setCredential(created);
@@ -344,7 +410,15 @@ export function WebhooksSection() {
       ) : null}
 
       {(view?.webhooks ?? []).map((webhook) => (
-        <TriggerRow key={webhook.id} webhook={webhook} baseUrl={view!.baseUrl} onChange={() => void refresh()} />
+        <TriggerRow
+          key={webhook.id}
+          webhook={webhook}
+          baseUrl={view!.baseUrl}
+          groups={groups}
+          topics={topics}
+          assistantList={assistants}
+          onChange={() => void refresh()}
+        />
       ))}
 
       {recent.length ? (
@@ -354,7 +428,7 @@ export function WebhooksSection() {
             {t("每个地址一分钟最多 {n} 条；没写投递 id 的每次都会跑，带了同一个 id 的只跑一次。", { n: view!.rateLimit })}
           </div>
           {recent.slice(0, 30).map((attempt) => (
-            <div className="row" key={attempt.id}>
+            <div key={attempt.id}>
               <div className="lbl sub">{timeText(attempt.at)}</div>
               <div className="ctl">
                 <span className="note">

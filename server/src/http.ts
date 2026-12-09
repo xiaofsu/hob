@@ -130,6 +130,33 @@ export function crossOrigin(origin: string | undefined, hosts: (string | undefin
   return !hosts.some((value) => value?.split(",")[0]?.trim() === host);
 }
 
+/**
+ * 读正文，最多 limit 字节；超了就返回 undefined（调用方回 413）。
+ * 不用 c.req.arrayBuffer()：它不管大小整块读，一个声明 2 GB 的请求会先把内存吃满。
+ */
+async function readBodyCapped(c: Context, limit: number): Promise<Buffer | null> {
+  const body = c.req.raw.body;
+  if (!body) return Buffer.alloc(0);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock?.();
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)), total);
+}
+
 /** Authorization: Bearer <secret> 或直接给 x-webhook-secret 的值，取出来。 */
 function bearerOf(value: string | undefined): string {
   if (!value) return "";
@@ -165,12 +192,14 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     (c.req.header("idempotency-key") ?? c.req.header("x-webhook-id") ?? c.req.header("x-github-delivery") ?? c.req.header("x-delivery-id"))?.trim() || undefined;
 
   app.use("/api/*", async (c, next) => {
+    if (c.req.path === "/api/login") return next();
+    // 入站 Webhook 是给别的程序调的：它带的是这条 Webhook 自己的密钥，不是登录 Cookie，处理在下面的路由里。
+    // 这条路在跨站检查之前放行：发送方不是浏览器，不带 Cookie，浏览器的 CSRF 那套在这里没有意义，
+    // 而有些发送方（浏览器里跑的脚本、部分 SaaS）会带 Origin，卡在这儿会把正常的投递挡成 403。
+    if (c.req.path === WEBHOOK_PATH_PREFIX || c.req.path.startsWith(`${WEBHOOK_PATH_PREFIX}/`)) return next();
     if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && crossOrigin(c.req.header("origin"), [c.req.header("x-forwarded-host"), c.req.header("host")])) {
       return c.json({ error: "这个请求来自别的网站，Hob 不接受" }, 403);
     }
-    if (c.req.path === "/api/login") return next();
-    // 入站 Webhook 是给别的程序调的：它带的是这条 Webhook 自己的密钥，不是登录 Cookie，处理在下面的路由里
-    if (c.req.path === WEBHOOK_PATH_PREFIX || c.req.path.startsWith(`${WEBHOOK_PATH_PREFIX}/`)) return next();
     if (!validCookie(config, getCookie(c, COOKIE))) return c.json({ error: "未登录" }, 401);
     return next();
   });
@@ -2481,14 +2510,33 @@ export function createApp(runtime: HobRuntime, options: { webDir?: string; home:
     const endpointId = c.req.param("endpointId");
     const record = runtime.webhooks.byEndpoint(endpointId);
     if (!record) return c.json({ error: "没有这个 webhook 地址" }, 404);
-    // 签名校验要原始字节，密钥校验看头：两者都先读正文
-    const raw = Buffer.from(await c.req.arrayBuffer().catch(() => new ArrayBuffer(0)));
-    if (raw.length > WEBHOOK_MAX_BODY_BYTES) return c.json({ error: `正文超过 ${WEBHOOK_MAX_BODY_BYTES} 字节` }, 413);
+    // 先看声明的长度：超了直接挡，别把几百 MB 读进内存再判断
+    const declared = Number(c.req.header("content-length") ?? "");
+    if (Number.isFinite(declared) && declared > WEBHOOK_MAX_BODY_BYTES) {
+      return c.json({ error: `正文超过 ${WEBHOOK_MAX_BODY_BYTES} 字节` }, 413);
+    }
+    // Bearer 模式只看头，先验完再读正文：密钥不对的请求不占正文内存
+    if (record.auth !== "hmac") {
+      let authorized: boolean;
+      try {
+        authorized = runtime.webhooks.checkBearer(endpointId, bearerOf(c.req.header("authorization") ?? c.req.header("x-webhook-secret")));
+      } catch (error) {
+        runtime.webhooks.record(record, {}, deliveryIdOf(c), "rejected", 429, { reason: "连续收到错误的密钥，暂时锁住。" });
+        return c.json({ error: error instanceof Error ? error.message : "暂时锁住" }, 429);
+      }
+      if (!authorized) {
+        runtime.webhooks.record(record, {}, deliveryIdOf(c), "rejected", 401, { reason: "密钥不对。" });
+        return c.json({ error: "密钥不对" }, 401);
+      }
+    }
+    // 签名校验要原始字节：一边读一边数，超过上限就停，不继续往下读
+    const raw = await readBodyCapped(c, WEBHOOK_MAX_BODY_BYTES);
+    if (!raw) return c.json({ error: `正文超过 ${WEBHOOK_MAX_BODY_BYTES} 字节` }, 413);
     let authorized: boolean;
     try {
       authorized = record.auth === "hmac"
         ? runtime.webhooks.checkSignature(endpointId, raw, c.req.header("x-webhook-signature"))
-        : runtime.webhooks.checkBearer(endpointId, bearerOf(c.req.header("authorization") ?? c.req.header("x-webhook-secret")));
+        : true;
     } catch (error) {
       // 连续错密钥被锁了：也记一条，让人在设置页看得见
       runtime.webhooks.record(record, {}, deliveryIdOf(c), "rejected", 429, { reason: "连续收到错误的密钥，暂时锁住。" });

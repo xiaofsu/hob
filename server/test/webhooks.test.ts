@@ -331,3 +331,53 @@ describe("入站 Webhook：记录与重启", () => {
     expect(toTopic.webhook.topicId).toBe("tp-1");
   });
 });
+
+describe("入站 Webhook：并发", () => {
+  it("同一投递 id 同时到两次，只起一个任务", async () => {
+    const h = harness();
+    const created = h.manager.create({ name: "x", assistantId: "hob" });
+    const [a, b] = await Promise.all([
+      h.manager.receive(created.webhook.endpointId, event({ deliveryId: "race" })),
+      h.manager.receive(created.webhook.endpointId, event({ deliveryId: "race" })),
+    ]);
+    expect(h.delivered).toHaveLength(1);
+    expect([a.receipt.duplicate, b.receipt.duplicate].sort()).toEqual([false, true]);
+    // 重复的那条拿到的是原来那个任务 id，发送方重试就能对上
+    const runId = a.receipt.duplicate ? b.receipt.runId : a.receipt.runId;
+    expect(runId).toBeTruthy();
+    expect(a.receipt.duplicate ? a.receipt.runId : b.receipt.runId).toBe(runId);
+  });
+
+  it("同时到的几条都受「没做完的任务数」上限约束", async () => {
+    // 真的接到「起一个任务就让没做完的加一」上：并发投递不能各读一个旧数字
+    const h = harness();
+    let live = 0;
+    const runtime = h.manager as unknown as { host: WebhookHost };
+    const realHost = runtime.host;
+    runtime.host = {
+      ...realHost,
+      deliver: async (trigger, ev, text) => {
+        live += 1;
+        h.delivered.push({ trigger, event: ev, text });
+        return { runId: `t-${live}` };
+      },
+      pendingRuns: () => live,
+    };
+    const created = h.manager.create({ name: "x", assistantId: "hob", maxPendingRuns: 2 });
+    const results = await Promise.allSettled(
+      ["a", "b", "c", "d"].map((id) => h.manager.receive(created.webhook.endpointId, event({ deliveryId: id }))),
+    );
+    expect(results.filter((item) => item.status === "fulfilled")).toHaveLength(2);
+    expect(h.delivered).toHaveLength(2);
+  });
+});
+
+describe("入站 Webhook：改投递对象", () => {
+  it("从群改回助手的单聊时，旧的 groupId 要真被清掉", () => {
+    const h = harness({ groupMember: () => true, topicExists: () => true });
+    const created = h.manager.create({ name: "x", assistantId: "hob", delivery: "message", groupId: "g-1" });
+    const patched = h.manager.update(created.webhook.id, { groupId: null });
+    expect(patched?.groupId).toBeUndefined();
+    expect(patched?.delivery).toBe("message");
+  });
+});

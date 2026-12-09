@@ -202,6 +202,8 @@ export class WebhookManager {
   private recent = new Map<string, number[]>();
   /** 连续密钥不对的次数和开始时间（封锁用）。 */
   private failures = new Map<string, { count: number; first: number; lockedUntil?: number }>();
+  /** 每个地址一条串行队列：去重、限流、没做完的任务数都要连着判断再动手，中间不能让别人插进来。 */
+  private queues = new Map<string, Promise<void>>();
 
   constructor(host: WebhookHost) {
     this.host = host;
@@ -453,8 +455,30 @@ export class WebhookManager {
 
   // ---------- 接收 ----------
 
-  /** 鉴权通过之后的一条投递：所有判断都在这儿。 */
+  /**
+   * 同一个地址的投递一条一条过：去重查完到记下 runId 之间有 await，
+   * 两条同 id 的并发投递如果各查各的，就会都判成「没见过」、各起一个任务；
+   * 「同时没做完的任务数」也一样，几个并发投递都读到同一个旧数字就都放过去了。
+   */
   async receive(endpointId: string, event: WebhookEvent): Promise<{ status: number; receipt: WebhookReceipt }> {
+    return await this.serialize(endpointId, () => this.receiveNow(endpointId, event));
+  }
+
+  /** 按地址排队：前一条（无论成败）走完，后一条才开始。 */
+  private serialize<T>(endpointId: string, run: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(endpointId) ?? Promise.resolve();
+    const result = previous.then(run, run);
+    const tail = result.then(() => undefined, () => undefined);
+    this.queues.set(endpointId, tail);
+    void tail.then(() => {
+      // 队列空了就把这一项删掉，别按地址一直攒着
+      if (this.queues.get(endpointId) === tail) this.queues.delete(endpointId);
+    });
+    return result;
+  }
+
+  /** 鉴权通过之后的一条投递：所有判断都在这儿（由 receive 串行调用）。 */
+  private async receiveNow(endpointId: string, event: WebhookEvent): Promise<{ status: number; receipt: WebhookReceipt }> {
     const record = this.byEndpoint(endpointId);
     if (!record) throw webhookError(404, "没有这个 webhook 地址。");
     if (!record.enabled) {

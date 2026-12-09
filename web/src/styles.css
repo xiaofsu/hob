@@ -11240,3 +11240,9 @@ main.home { align-items: flex-start; }
 .hob-sk-bubble.wide { width: 85%; }
 .hob-sk-bubble.mid { width: 58%; height: 22px; }
 .hob-sk-bubble.short { width: 42%; max-width: 220px; }
+
+/* 设置 → Webhook：一条 Webhook 上的几个按钮，窄屏放不下就换行（原来是挤在一行里溢出） */
+.ctl.webhook-actions {
+  flex-wrap: wrap;
+  row-gap: var(--sp-4);
+}

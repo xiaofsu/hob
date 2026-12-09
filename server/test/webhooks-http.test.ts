@@ -224,3 +224,35 @@ describe("入站 Webhook 的 HTTP 接口", () => {
     expect(listed.attempts.some((attempt) => attempt.webhookId === created.webhook.id)).toBe(false);
   });
 });
+
+describe("入站 Webhook：发送方带 Origin 也照收", () => {
+  it("别的来源的 POST 不被跨站检查挡住（它带的是自己的密钥，不是 Cookie）", async () => {
+    const hob = makeHob();
+    cleanups.push(() => hob.close());
+    const app = createApp(hob.runtime, { home: hob.home });
+    const headers = await login(app);
+    const created = (await (await app.request("/api/webhooks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "x", assistantId: "hob" }),
+    })).json()) as WebhookCredential;
+    const path = `/api/webhooks/in/${created.webhook.endpointId}`;
+    const res = await app.request(path, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${created.secret}`,
+        "content-type": "application/json",
+        origin: "https://hooks.example.com",
+      },
+      body: JSON.stringify({ ok: true }),
+    });
+    expect(res.status).toBe(202);
+    // 管理接口还是照旧挡跨站：这条路没有豁免
+    const blocked = await app.request("/api/webhooks", {
+      method: "POST",
+      headers: { ...headers, origin: "https://evil.example.com" },
+      body: JSON.stringify({ name: "x", assistantId: "hob" }),
+    });
+    expect(blocked.status).toBe(403);
+  });
+});
